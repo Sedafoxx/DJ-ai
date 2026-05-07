@@ -71,7 +71,13 @@ def _queue_next():
         threading.Thread(target=_load_and_play_deck_b, args=(next_track,), daemon=True).start()
 
 
+def _on_transition_complete():
+    """After auto-transition: A is now former B. Auto-load next to B."""
+    _queue_next()
+
+
 engine.on_deck_finished = _on_deck_finished
+engine.on_transition_complete = _on_transition_complete
 
 
 # ── Startup ───────────────────────────────────────────────────────────────────

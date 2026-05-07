@@ -161,11 +161,13 @@ class AutoTransition:
 
             time.sleep(dt)
 
-        # Finalize: B is now master deck A
-        self.engine.crossfader = 1.0
+        # Finalize: swap so B becomes new A, then notify
         self.engine.deck_a.eq.low_gain = 1.0
         self.engine.deck_b.eq.low_gain = 1.0
         self.active = False
+        self.engine.swap_decks()
+        if self.engine.on_transition_complete:
+            threading.Thread(target=self.engine.on_transition_complete, daemon=True).start()
 
 
 class AudioEngine:
@@ -176,7 +178,8 @@ class AudioEngine:
         self._lock = threading.Lock()
         self._stream: sd.OutputStream | None = None
         self._running = False
-        self.on_deck_finished = None   # callback(deck_name: str)
+        self.on_deck_finished = None        # callback(deck_name: str)
+        self.on_transition_complete = None  # callback() — fired after auto-transition + swap
         self._auto_transition = AutoTransition(self)
 
         self.deck_a._finished_cb = self._deck_finished
