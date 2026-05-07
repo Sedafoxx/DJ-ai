@@ -24,24 +24,36 @@ STATIC_DIR = Path(__file__).parent.parent / "static"
 
 # ── State ────────────────────────────────────────────────────────────────────
 
-_request_queue: list[dict] = []          # approved requests waiting to play
+_request_queue: list[dict] = []
 _prev_track: dict | None = None
 _prev_play_start: float = 0.0
 
+# Auto-DJ
+_auto_dj_enabled: bool = False
+_auto_dj_b_queued: bool = False   # True while deck B is being loaded by monitor
+_deck_b_loading: bool = False
+PRE_LOAD_THRESHOLD = 60.0          # seconds before end → start loading deck B
+
 
 def _load_and_play_deck_b(track: dict):
-    global _prev_track, _prev_play_start
+    global _prev_track, _prev_play_start, _deck_b_loading, _auto_dj_b_queued
+    _deck_b_loading = True
     try:
         audio = load_for_playback(track['path'])
-        # BPM sync: stretch deck B to match deck A if needed
+        stretch = 1.0
         if engine.deck_a.bpm > 0 and track.get('bpm', 0) > 0:
-            audio = time_stretch_to_bpm(audio, track['bpm'], engine.deck_a.bpm)
-        engine.deck_b.load(audio, track)
+            stretch = engine.deck_a.bpm / track['bpm']
+            if abs(stretch - 1.0) > 0.01:
+                audio = time_stretch_to_bpm(audio, track['bpm'], engine.deck_a.bpm)
+        engine.deck_b.load(audio, track, bpm_stretch=stretch)
         engine.deck_b.play()
         _prev_track = track
         _prev_play_start = time.time()
     except Exception as e:
         print(f"Error loading track: {e}")
+    finally:
+        _deck_b_loading = False
+        _auto_dj_b_queued = False
 
 
 def _on_deck_finished(deck_name: str):
@@ -76,6 +88,43 @@ def _on_transition_complete():
     _queue_next()
 
 
+def _auto_dj_monitor():
+    """Background thread: watches deck A remaining time, fires transitions automatically."""
+    global _auto_dj_b_queued
+    while True:
+        time.sleep(0.5)
+        try:
+            if not _auto_dj_enabled:
+                continue
+            if not engine.deck_a.is_playing:
+                continue
+            if engine._auto_transition.active:
+                continue
+
+            remaining = engine.deck_a.remaining_seconds
+            trans_duration = engine._auto_transition.duration
+            transition_threshold = trans_duration + 1.0
+
+            # Pre-load deck B early so time-stretch finishes before transition
+            if (remaining < PRE_LOAD_THRESHOLD
+                    and engine.deck_b.audio is None
+                    and not _deck_b_loading
+                    and not _auto_dj_b_queued):
+                _auto_dj_b_queued = True
+                _queue_next()
+
+            # Fire transition when close enough to end
+            if (remaining <= transition_threshold
+                    and engine.deck_b.audio is not None
+                    and not engine._auto_transition.active):
+                engine.auto_transition()
+
+        except Exception as e:
+            print(f"Auto-DJ monitor error: {e}")
+
+
+threading.Thread(target=_auto_dj_monitor, daemon=True).start()
+
 engine.on_deck_finished = _on_deck_finished
 engine.on_transition_complete = _on_transition_complete
 
@@ -107,21 +156,30 @@ def request_page():
 
 # ── SSE state stream ──────────────────────────────────────────────────────────
 
+def _build_state() -> dict:
+    state = engine.state()
+    state['requests'] = db.get_pending_requests()
+    state['auto_dj'] = _auto_dj_enabled
+    state['deck_b_loading'] = _deck_b_loading
+    trans_threshold = engine._auto_transition.duration + 1.0
+    remaining = engine.deck_a.remaining_seconds
+    state['next_transition_in'] = max(0.0, remaining - trans_threshold) if engine.deck_a.is_playing else -1
+    return state
+
+
 @app.get("/api/state/stream")
 async def state_stream():
+    import json
     async def generator():
         while True:
-            state = engine.state()
-            state['requests'] = db.get_pending_requests()
-            yield {"data": __import__('json').dumps(state)}
+            yield {"data": json.dumps(_build_state())}
             await asyncio.sleep(0.25)
     return EventSourceResponse(generator())
 
 
 @app.get("/api/state")
 def get_state():
-    state = engine.state()
-    state['requests'] = db.get_pending_requests()
+    state = _build_state()
     return state
 
 
@@ -221,6 +279,24 @@ def start_transition(req: TransitionRequest):
 def swap_decks():
     engine.swap_decks()
     return {"ok": True}
+
+
+# ── Auto-DJ ──────────────────────────────────────────────────────────────────
+
+class AutoDJRequest(BaseModel):
+    enabled: bool
+    duration: Optional[float] = None  # crossfade duration override
+
+
+@app.post("/api/auto-dj")
+def set_auto_dj(req: AutoDJRequest):
+    global _auto_dj_enabled
+    _auto_dj_enabled = req.enabled
+    if req.duration:
+        engine._auto_transition.duration = req.duration
+    if _auto_dj_enabled and engine.deck_a.is_playing and engine.deck_b.audio is None:
+        _queue_next()
+    return {"ok": True, "enabled": _auto_dj_enabled}
 
 
 # ── Library ───────────────────────────────────────────────────────────────────

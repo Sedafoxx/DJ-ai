@@ -116,6 +116,30 @@
   .req-match-btn:hover { background: #2a3a2a; }
   .req-reject-btn { background: #2a1a1a; border-color: #553333; color: #cc8888; }
 
+  /* Auto-DJ */
+  .auto-dj-btn {
+    padding: 8px 14px; border-radius: 6px; font-size: 12px; font-weight: bold;
+    border: 2px solid #444; background: #1a1a1a; color: #666; cursor: pointer;
+    transition: all 0.2s; letter-spacing: 1px;
+  }
+  .auto-dj-btn.on {
+    background: #0a2a0a; border-color: #44cc44; color: #66ff66;
+    box-shadow: 0 0 8px #44cc4466;
+  }
+  .countdown { font-size: 18px; font-weight: bold; color: #4444ff; text-align: center; margin: 4px 0; }
+  .countdown.soon { color: #ff8800; animation: pulse 0.8s infinite; }
+  @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:0.5 } }
+  .loading-badge {
+    display: inline-block; background: #1a2a1a; border: 1px solid #335533;
+    color: #66aa66; padding: 2px 7px; border-radius: 3px; font-size: 10px;
+    animation: pulse 1s infinite;
+  }
+  .stretch-badge {
+    display: inline-block; font-size: 10px; color: #888a;
+    border: 1px solid #333; border-radius: 3px; padding: 1px 5px;
+  }
+  .stretch-badge.stretched { color: #aa8833; border-color: #554422; }
+
   /* Scan overlay */
   #scan-overlay {
     display: none; position: fixed; top: 10px; right: 10px;
@@ -189,17 +213,23 @@
       <div class="xf-labels"><span>B</span></div>
       <input type="range" id="crossfader" min="0" max="100" value="0" oninput="setCrossfader()">
       <div class="xf-labels"><span>A</span></div>
-      <button class="trans-btn primary" onclick="startTransition()">AUTO<br>MIX</button>
+      <button class="trans-btn primary" onclick="startTransition()" style="margin-bottom:6px">AUTO<br>MIX</button>
+      <div class="countdown" id="countdown" style="display:none"></div>
+      <button class="auto-dj-btn" id="auto-dj-btn" onclick="toggleAutoDJ()">AUTO<br>DJ</button>
     </div>
 
     <!-- Deck B -->
     <div class="deck" id="deck-b-panel">
       <div class="deck-header">
         <span class="deck-label">B</span>
+        <span id="deck-b-loading-badge"></span>
         <span class="deck-meta" id="deck-b-meta">—</span>
       </div>
       <div class="deck-track" id="deck-b-track">No track loaded</div>
-      <div class="deck-position" id="deck-b-pos">0:00 / 0:00</div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <div class="deck-position" id="deck-b-pos">0:00 / 0:00</div>
+        <span id="deck-b-stretch"></span>
+      </div>
 
       <div class="eq">
         <div class="eq-band">
@@ -282,6 +312,8 @@ es.onmessage = e => {
   renderState(_state);
 };
 
+let _autoDJ = false;
+
 function renderState(s) {
   const da = s.deck_a, db2 = s.deck_b;
 
@@ -296,20 +328,34 @@ function renderState(s) {
     document.getElementById('np-time').textContent = `${fmtTime(da.position)} / ${fmtTime(dur)}`;
   }
 
-  // Deck A
   renderDeck('a', da);
-  renderDeck('b', db2);
+  renderDeck('b', db2, s.deck_b_loading);
 
-  // Crossfader (only sync if not being dragged)
   if (!_dragging) {
     document.getElementById('crossfader').value = Math.round(s.crossfader * 100);
   }
 
-  // Requests
+  // Auto-DJ state
+  _autoDJ = s.auto_dj;
+  const btn = document.getElementById('auto-dj-btn');
+  btn.classList.toggle('on', _autoDJ);
+  btn.innerHTML = _autoDJ ? 'AUTO<br>DJ ●' : 'AUTO<br>DJ';
+
+  // Countdown
+  const cdEl = document.getElementById('countdown');
+  const nti = s.next_transition_in;
+  if (_autoDJ && nti >= 0 && da.is_playing) {
+    cdEl.style.display = 'block';
+    cdEl.textContent = nti < 1 ? '→ MIX' : fmtTime(nti);
+    cdEl.classList.toggle('soon', nti < 15);
+  } else {
+    cdEl.style.display = 'none';
+  }
+
   renderRequests(s.requests || []);
 }
 
-function renderDeck(id, d) {
+function renderDeck(id, d, loading = false) {
   const t = d.track;
   const trackEl = document.getElementById(`deck-${id}-track`);
   const metaEl = document.getElementById(`deck-${id}-meta`);
@@ -323,10 +369,28 @@ function renderDeck(id, d) {
     posEl.textContent = `${fmtTime(d.position)} / ${fmtTime(dur)}`;
     panelEl.classList.toggle('active', d.is_playing);
   } else {
-    trackEl.textContent = 'No track loaded';
+    trackEl.textContent = loading ? 'Loading…' : 'No track loaded';
     metaEl.textContent = '—';
     posEl.textContent = '';
     panelEl.classList.remove('active');
+  }
+
+  // Loading badge (deck B only)
+  if (id === 'b') {
+    const badge = document.getElementById('deck-b-loading-badge');
+    badge.innerHTML = loading ? '<span class="loading-badge">⟳ Loading</span>' : '';
+
+    // BPM stretch badge
+    const stretchEl = document.getElementById('deck-b-stretch');
+    if (t && t.title && d.bpm_stretch && Math.abs(d.bpm_stretch - 1.0) > 0.005) {
+      const pct = ((d.bpm_stretch - 1.0) * 100).toFixed(1);
+      const sign = pct > 0 ? '+' : '';
+      stretchEl.innerHTML = `<span class="stretch-badge stretched">⇔ ${sign}${pct}%</span>`;
+    } else if (t && t.title) {
+      stretchEl.innerHTML = '<span class="stretch-badge">synced ✓</span>';
+    } else {
+      stretchEl.innerHTML = '';
+    }
   }
 }
 
@@ -380,6 +444,15 @@ function renderTracks(tracks) {
       </div>
     </div>
   `).join('');
+}
+
+// ── Auto-DJ ───────────────────────────────────────────────────────────────────
+async function toggleAutoDJ() {
+  const enabled = !_autoDJ;
+  await fetch('/api/auto-dj', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({enabled})
+  });
 }
 
 // ── Controls ──────────────────────────────────────────────────────────────────

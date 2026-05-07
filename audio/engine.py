@@ -59,9 +59,10 @@ class Deck:
         self.track_id: int | None = None
         self.track_info: dict = {}
         self.eq = EQFilter()
+        self.bpm_stretch: float = 1.0   # ratio applied at load time (1.0 = no stretch)
         self._finished_cb = None
 
-    def load(self, audio: np.ndarray, track_info: dict):
+    def load(self, audio: np.ndarray, track_info: dict, bpm_stretch: float = 1.0):
         self.audio = audio.astype(np.float32)
         self.position = 0
         self.is_playing = False
@@ -69,6 +70,7 @@ class Deck:
         self.key = track_info.get('key', '')
         self.track_id = track_info.get('id')
         self.track_info = track_info
+        self.bpm_stretch = bpm_stretch
         self.eq = EQFilter()
 
     def play(self):
@@ -121,6 +123,7 @@ class Deck:
             'key': self.key,
             'volume': self.volume,
             'eq': self.eq.to_dict(),
+            'bpm_stretch': self.bpm_stretch,
         }
 
 
