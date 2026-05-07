@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Request a Song 🎵</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0d0d1a; color: #eee; font-family: -apple-system, sans-serif;
+    min-height: 100vh; padding: 20px 16px;
+  }
+  h1 { font-size: 22px; text-align: center; margin-bottom: 4px; color: #9999ff; }
+  .sub { text-align: center; font-size: 13px; color: #556; margin-bottom: 24px; }
+
+  .search-row { display: flex; gap: 8px; margin-bottom: 16px; }
+  input[type=text] {
+    flex: 1; background: #1a1a2e; border: 1px solid #333; color: #eee;
+    padding: 12px 14px; border-radius: 8px; font-size: 15px;
+    -webkit-appearance: none;
+  }
+  input[type=text]:focus { outline: none; border-color: #6666ff; }
+  button {
+    background: #2222aa; border: 1px solid #4444ff; color: #aaaaff;
+    padding: 12px 18px; border-radius: 8px; font-size: 15px;
+    cursor: pointer; white-space: nowrap;
+  }
+  button:active { background: #3333cc; }
+  button:disabled { opacity: 0.4; }
+
+  .result {
+    background: #1a1a2e; border: 1px solid #2a2a4e; border-radius: 10px;
+    padding: 14px 16px; margin-bottom: 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  .result-info { flex: 1; overflow: hidden; }
+  .result-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .result-meta { font-size: 12px; color: #778; margin-top: 3px; }
+  .req-btn { background: #1a3a1a; border: 1px solid #335533; color: #66cc66;
+    padding: 10px 16px; border-radius: 8px; font-size: 13px; flex-shrink: 0; }
+  .req-btn:active { background: #2a4a2a; }
+  .req-btn.sent { background: #112211; color: #338833; border-color: #224422; }
+
+  .no-results { text-align: center; color: #445; padding: 20px; font-size: 14px; }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: #223322; border: 1px solid #44aa44; color: #88ff88;
+    padding: 12px 20px; border-radius: 8px; font-size: 14px;
+    opacity: 0; transition: opacity 0.3s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+
+  .queue-section { margin-top: 30px; padding-top: 20px; border-top: 1px solid #222; }
+  .queue-section h2 { font-size: 13px; color: #445; text-align: center; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<h1>🎵 Request a Song</h1>
+<p class="sub">Ask the DJ to play something</p>
+
+<div class="search-row">
+  <input type="text" id="search" placeholder="Artist or song name…" onkeydown="if(event.key==='Enter')search()">
+  <button onclick="doSearch()">Search</button>
+</div>
+
+<div id="results"></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let _requested = new Set();
+
+async function doSearch() {
+  const q = document.getElementById('search').value.trim();
+  if (!q) return;
+  const btn = document.querySelector('.search-row button');
+  btn.disabled = true;
+  btn.textContent = '…';
+  try {
+    const res = await fetch(`/api/library/search?q=${encodeURIComponent(q)}`);
+    const tracks = await res.json();
+    renderResults(tracks, q);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Search';
+  }
+}
+
+function renderResults(tracks, query) {
+  const el = document.getElementById('results');
+  if (!tracks.length) {
+    el.innerHTML = `<div class="no-results">No matches for "${esc(query)}"<br><small style="color:#334">Try different spelling or request by name below</small></div>
+      <div style="text-align:center;margin-top:12px">
+        <button onclick="requestByName('${esc(query)}')">Request "${esc(query)}" anyway</button>
+      </div>`;
+    return;
+  }
+  el.innerHTML = tracks.slice(0, 10).map(t => {
+    const sent = _requested.has(t.id);
+    return `<div class="result">
+      <div class="result-info">
+        <div class="result-title">${esc(t.title || t.filename)}</div>
+        <div class="result-meta">${esc(t.artist || 'Unknown')} · ${t.bpm.toFixed(0)} BPM</div>
+      </div>
+      <button class="req-btn ${sent ? 'sent' : ''}" onclick="requestTrack(${t.id}, '${esc(t.title)}', this)" ${sent ? 'disabled' : ''}>
+        ${sent ? '✓ Sent' : 'Request'}
+      </button>
+    </div>`;
+  }).join('');
+}
+
+async function requestTrack(trackId, title, btn) {
+  btn.disabled = true;
+  btn.textContent = '…';
+  try {
+    const res = await fetch('/api/request', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({query: title})
+    });
+    const data = await res.json();
+    _requested.add(trackId);
+    btn.textContent = '✓ Sent';
+    btn.classList.add('sent');
+    showToast('Request sent! 🎵');
+  } catch {
+    btn.disabled = false;
+    btn.textContent = 'Request';
+  }
+}
+
+async function requestByName(query) {
+  const res = await fetch('/api/request', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({query})
+  });
+  showToast(`Requested: "${query}" 🎵`);
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2500);
+}
+
+function esc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+</script>
+</body>
+</html>

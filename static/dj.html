@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DJ-AI Control</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #111; color: #eee; font-family: 'Courier New', monospace; font-size: 13px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #888; margin-bottom: 8px; }
+
+  .app { display: grid; grid-template-rows: auto auto auto 1fr; height: 100vh; gap: 2px; padding: 8px; }
+
+  /* Now playing bar */
+  .now-playing {
+    background: #1a1a2e; border: 1px solid #3333ff44; border-radius: 6px;
+    padding: 10px 16px; display: flex; align-items: center; gap: 16px;
+  }
+  .now-playing .label { color: #556; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
+  .now-playing .track-name { font-size: 15px; font-weight: bold; color: #fff; }
+  .now-playing .bpm-key { color: #8888ff; font-size: 12px; }
+  .progress-bar { flex: 1; height: 4px; background: #333; border-radius: 2px; overflow: hidden; }
+  .progress-fill { height: 100%; background: #4444ff; transition: width 0.25s linear; }
+
+  /* Decks */
+  .decks { display: grid; grid-template-columns: 1fr 60px 1fr; gap: 8px; }
+
+  .deck {
+    background: #1a1a1a; border: 1px solid #333; border-radius: 8px; padding: 14px;
+  }
+  .deck.active { border-color: #4444ff88; }
+  .deck-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .deck-label { font-size: 20px; font-weight: bold; color: #4444ff; }
+  .deck-track { font-size: 12px; color: #ccc; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .deck-meta { font-size: 11px; color: #888; }
+  .deck-position { font-size: 11px; color: #556; margin-top: 4px; }
+
+  /* EQ */
+  .eq { display: flex; gap: 8px; margin: 10px 0; }
+  .eq-band { display: flex; flex-direction: column; align-items: center; flex: 1; }
+  .eq-band label { font-size: 9px; color: #666; text-transform: uppercase; margin-bottom: 4px; }
+  .eq-band input[type=range] {
+    writing-mode: vertical-lr; direction: rtl;
+    width: 28px; height: 80px; cursor: pointer; accent-color: #4444ff;
+  }
+  .eq-band .eq-val { font-size: 10px; color: #888; margin-top: 2px; }
+  .eq-kill { background: #330000; border: 1px solid #660000; color: #ff4444;
+    border-radius: 3px; padding: 2px 6px; font-size: 10px; cursor: pointer; margin-top: 4px; }
+  .eq-kill:hover { background: #440000; }
+
+  /* Deck controls */
+  .deck-controls { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  button {
+    padding: 6px 12px; border: 1px solid #444; background: #222; color: #ccc;
+    border-radius: 4px; cursor: pointer; font-size: 11px; font-family: inherit;
+  }
+  button:hover { background: #333; color: #fff; }
+  button.primary { background: #1a1a6e; border-color: #4444ff; color: #99aaff; }
+  button.primary:hover { background: #2222aa; }
+  button.danger { background: #3a1a1a; border-color: #884444; color: #ff8888; }
+  button.danger:hover { background: #551111; }
+  button.active { background: #1a4a1a; border-color: #44aa44; color: #88ff88; }
+
+  /* Volume */
+  .vol-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .vol-row label { font-size: 10px; color: #666; width: 28px; }
+  .vol-row input[type=range] { flex: 1; accent-color: #4444ff; cursor: pointer; }
+
+  /* Crossfader */
+  .crossfader-section {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #111; border-radius: 8px; border: 1px solid #222; padding: 10px;
+  }
+  .crossfader-section label { font-size: 10px; color: #666; margin-bottom: 6px; }
+  #crossfader { width: 48px; writing-mode: vertical-lr; direction: rtl;
+    height: 120px; accent-color: #4444ff; cursor: pointer; }
+  .xf-labels { display: flex; flex-direction: column; align-items: center; font-size: 10px; color: #444; gap: 6px; }
+  .trans-btn { margin-top: 10px; }
+
+  /* Bottom panels */
+  .bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; overflow: hidden; }
+
+  .panel {
+    background: #1a1a1a; border: 1px solid #333; border-radius: 8px;
+    padding: 12px; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .search-box {
+    width: 100%; background: #111; border: 1px solid #333; color: #ccc;
+    padding: 6px 10px; border-radius: 4px; font-family: inherit; font-size: 12px;
+    margin-bottom: 8px;
+  }
+  .search-box:focus { outline: none; border-color: #4444ff88; }
+
+  .track-list { overflow-y: auto; flex: 1; }
+  .track-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 5px 8px; border-radius: 4px; cursor: pointer; gap: 8px;
+  }
+  .track-item:hover { background: #2a2a2a; }
+  .track-item .ti-info { flex: 1; overflow: hidden; }
+  .track-item .ti-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .track-item .ti-meta { font-size: 10px; color: #666; }
+  .track-item .ti-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .ti-actions button { padding: 3px 7px; font-size: 10px; }
+
+  /* Requests */
+  .req-item {
+    padding: 6px 8px; background: #1f1f1f; border-radius: 4px;
+    margin-bottom: 4px; border: 1px solid #2a2a2a;
+  }
+  .req-query { font-size: 12px; color: #ccc; margin-bottom: 4px; }
+  .req-matches { font-size: 11px; color: #666; }
+  .req-actions { display: flex; gap: 4px; margin-top: 6px; }
+  .req-match-btn { background: #1a2a1a; border-color: #335533; color: #88cc88; }
+  .req-match-btn:hover { background: #2a3a2a; }
+  .req-reject-btn { background: #2a1a1a; border-color: #553333; color: #cc8888; }
+
+  /* Scan overlay */
+  #scan-overlay {
+    display: none; position: fixed; top: 10px; right: 10px;
+    background: #1a1a2e; border: 1px solid #4444ff88; border-radius: 6px;
+    padding: 10px 14px; font-size: 11px; color: #99aaff; max-width: 300px;
+  }
+  #scan-overlay.visible { display: block; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Now playing -->
+  <div class="now-playing">
+    <div>
+      <div class="label">Now Playing</div>
+      <div class="track-name" id="np-title">—</div>
+    </div>
+    <div class="bpm-key" id="np-meta">— BPM · —</div>
+    <div class="progress-bar"><div class="progress-fill" id="np-progress" style="width:0%"></div></div>
+    <div style="font-size:11px;color:#556" id="np-time">0:00 / 0:00</div>
+  </div>
+
+  <!-- Decks + crossfader -->
+  <div class="decks">
+    <!-- Deck A -->
+    <div class="deck" id="deck-a-panel">
+      <div class="deck-header">
+        <span class="deck-label">A</span>
+        <span class="deck-meta" id="deck-a-meta">—</span>
+      </div>
+      <div class="deck-track" id="deck-a-track">No track loaded</div>
+      <div class="deck-position" id="deck-a-pos">0:00 / 0:00</div>
+
+      <div class="eq">
+        <div class="eq-band">
+          <label>HI</label>
+          <input type="range" min="0" max="200" value="100" id="eq-a-high" oninput="setEQ('a')">
+          <span class="eq-val" id="eq-a-high-val">1.0</span>
+          <button class="eq-kill" onclick="killBand('a','high')">KILL</button>
+        </div>
+        <div class="eq-band">
+          <label>MID</label>
+          <input type="range" min="0" max="200" value="100" id="eq-a-mid" oninput="setEQ('a')">
+          <span class="eq-val" id="eq-a-mid-val">1.0</span>
+          <button class="eq-kill" onclick="killBand('a','mid')">KILL</button>
+        </div>
+        <div class="eq-band">
+          <label>LOW</label>
+          <input type="range" min="0" max="200" value="100" id="eq-a-low" oninput="setEQ('a')">
+          <span class="eq-val" id="eq-a-low-val">1.0</span>
+          <button class="eq-kill" onclick="killBand('a','low')">KILL</button>
+        </div>
+      </div>
+
+      <div class="vol-row">
+        <label>VOL</label>
+        <input type="range" min="0" max="150" value="100" id="vol-a" oninput="setVol('a')">
+        <span id="vol-a-val" style="font-size:10px;color:#666;width:28px">1.0</span>
+      </div>
+
+      <div class="deck-controls">
+        <button class="primary" onclick="deckPlay('a')" id="btn-play-a">▶ PLAY</button>
+        <button onclick="deckPause('a')">⏸ PAUSE</button>
+        <button onclick="deckCue('a')">⏮ CUE</button>
+      </div>
+    </div>
+
+    <!-- Crossfader column -->
+    <div class="crossfader-section">
+      <div class="xf-labels"><span>B</span></div>
+      <input type="range" id="crossfader" min="0" max="100" value="0" oninput="setCrossfader()">
+      <div class="xf-labels"><span>A</span></div>
+      <button class="trans-btn primary" onclick="startTransition()">AUTO<br>MIX</button>
+    </div>
+
+    <!-- Deck B -->
+    <div class="deck" id="deck-b-panel">
+      <div class="deck-header">
+        <span class="deck-label">B</span>
+        <span class="deck-meta" id="deck-b-meta">—</span>
+      </div>
+      <div class="deck-track" id="deck-b-track">No track loaded</div>
+      <div class="deck-position" id="deck-b-pos">0:00 / 0:00</div>
+
+      <div class="eq">
+        <div class="eq-band">
+          <label>HI</label>
+          <input type="range" min="0" max="200" value="100" id="eq-b-high" oninput="setEQ('b')">
+          <span class="eq-val" id="eq-b-high-val">1.0</span>
+          <button class="eq-kill" onclick="killBand('b','high')">KILL</button>
+        </div>
+        <div class="eq-band">
+          <label>MID</label>
+          <input type="range" min="0" max="200" value="100" id="eq-b-mid" oninput="setEQ('b')">
+          <span class="eq-val" id="eq-b-mid-val">1.0</span>
+          <button class="eq-kill" onclick="killBand('b','mid')">KILL</button>
+        </div>
+        <div class="eq-band">
+          <label>LOW</label>
+          <input type="range" min="0" max="200" value="100" id="eq-b-low" oninput="setEQ('b')">
+          <span class="eq-val" id="eq-b-low-val">1.0</span>
+          <button class="eq-kill" onclick="killBand('b','low')">KILL</button>
+        </div>
+      </div>
+
+      <div class="vol-row">
+        <label>VOL</label>
+        <input type="range" min="0" max="150" value="100" id="vol-b" oninput="setVol('b')">
+        <span id="vol-b-val" style="font-size:10px;color:#666;width:28px">1.0</span>
+      </div>
+
+      <div class="deck-controls">
+        <button class="primary" onclick="deckPlay('b')" id="btn-play-b">▶ PLAY</button>
+        <button onclick="deckPause('b')">⏸ PAUSE</button>
+        <button onclick="deckCue('b')">⏮ CUE</button>
+        <button onclick="loadNext()" id="btn-load-next">⟳ LOAD NEXT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scan bar -->
+  <div style="display:flex;gap:8px;align-items:center;padding:4px 0">
+    <button onclick="triggerScan(false)">🔍 Scan Library</button>
+    <button onclick="triggerScan(true)" class="danger">↺ Force Rescan</button>
+    <span id="scan-status" style="font-size:11px;color:#556"></span>
+    <div style="flex:1"></div>
+    <a href="/request" target="_blank" style="color:#8888ff;font-size:11px;text-decoration:none">🎵 Audience Request Page ↗</a>
+  </div>
+
+  <!-- Bottom: library + requests -->
+  <div class="bottom">
+    <!-- Library -->
+    <div class="panel">
+      <div class="panel-header">
+        <h2>Library</h2>
+        <span id="lib-count" style="font-size:11px;color:#556"></span>
+      </div>
+      <input class="search-box" id="lib-search" placeholder="Search artist / title…" oninput="searchLibrary()">
+      <div class="track-list" id="track-list"></div>
+    </div>
+
+    <!-- Requests -->
+    <div class="panel">
+      <div class="panel-header">
+        <h2>Song Requests</h2>
+        <span id="req-count" style="font-size:11px;color:#556"></span>
+      </div>
+      <div class="track-list" id="req-list"></div>
+    </div>
+  </div>
+</div>
+
+<div id="scan-overlay"></div>
+
+<script>
+let _state = {};
+let _allTracks = [];
+
+// ── SSE state ────────────────────────────────────────────────────────────────
+const es = new EventSource('/api/state/stream');
+es.onmessage = e => {
+  _state = JSON.parse(e.data);
+  renderState(_state);
+};
+
+function renderState(s) {
+  const da = s.deck_a, db2 = s.deck_b;
+
+  // Now playing
+  const t = da.track;
+  if (t && t.title) {
+    document.getElementById('np-title').textContent = `${t.artist ? t.artist + ' — ' : ''}${t.title}`;
+    document.getElementById('np-meta').textContent = `${da.bpm.toFixed(0)} BPM · ${da.key}`;
+    const dur = (da.position + da.remaining) || 1;
+    const pct = (da.position / dur * 100).toFixed(1);
+    document.getElementById('np-progress').style.width = pct + '%';
+    document.getElementById('np-time').textContent = `${fmtTime(da.position)} / ${fmtTime(dur)}`;
+  }
+
+  // Deck A
+  renderDeck('a', da);
+  renderDeck('b', db2);
+
+  // Crossfader (only sync if not being dragged)
+  if (!_dragging) {
+    document.getElementById('crossfader').value = Math.round(s.crossfader * 100);
+  }
+
+  // Requests
+  renderRequests(s.requests || []);
+}
+
+function renderDeck(id, d) {
+  const t = d.track;
+  const trackEl = document.getElementById(`deck-${id}-track`);
+  const metaEl = document.getElementById(`deck-${id}-meta`);
+  const posEl = document.getElementById(`deck-${id}-pos`);
+  const panelEl = document.getElementById(`deck-${id}-panel`);
+
+  if (t && t.title) {
+    trackEl.textContent = `${t.artist ? t.artist + ' — ' : ''}${t.title}`;
+    metaEl.textContent = `${d.bpm.toFixed(0)} BPM · ${d.key}`;
+    const dur = (d.position + d.remaining) || 1;
+    posEl.textContent = `${fmtTime(d.position)} / ${fmtTime(dur)}`;
+    panelEl.classList.toggle('active', d.is_playing);
+  } else {
+    trackEl.textContent = 'No track loaded';
+    metaEl.textContent = '—';
+    posEl.textContent = '';
+    panelEl.classList.remove('active');
+  }
+}
+
+function renderRequests(reqs) {
+  const el = document.getElementById('req-list');
+  document.getElementById('req-count').textContent = reqs.length ? `${reqs.length} pending` : '';
+  if (!reqs.length) { el.innerHTML = '<div style="color:#444;font-size:11px;padding:8px">No pending requests</div>'; return; }
+  el.innerHTML = reqs.map(r => `
+    <div class="req-item">
+      <div class="req-query">"${esc(r.query)}"</div>
+      ${r.title ? `<div class="req-matches">→ ${esc(r.artist || '')} — ${esc(r.title)}</div>` : ''}
+      <div class="req-actions">
+        ${r.track_id
+          ? `<button class="req-match-btn" onclick="approveReq(${r.id}, ${r.track_id})">✓ Queue</button>`
+          : `<button onclick="searchAndApprove(${r.id}, '${esc(r.query)}')">🔍 Find</button>`}
+        <button class="req-reject-btn" onclick="rejectReq(${r.id})">✗</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ── Library ───────────────────────────────────────────────────────────────────
+async function loadLibrary() {
+  const res = await fetch('/api/library');
+  _allTracks = await res.json();
+  document.getElementById('lib-count').textContent = `${_allTracks.length} tracks`;
+  renderTracks(_allTracks);
+}
+
+function searchLibrary() {
+  const q = document.getElementById('lib-search').value.toLowerCase();
+  if (!q) { renderTracks(_allTracks); return; }
+  const filtered = _allTracks.filter(t =>
+    (t.artist || '').toLowerCase().includes(q) ||
+    (t.title || '').toLowerCase().includes(q)
+  );
+  renderTracks(filtered);
+}
+
+function renderTracks(tracks) {
+  const el = document.getElementById('track-list');
+  el.innerHTML = tracks.slice(0, 200).map(t => `
+    <div class="track-item">
+      <div class="ti-info">
+        <div class="ti-name">${esc(t.artist ? t.artist + ' — ' : '') + esc(t.title || t.filename)}</div>
+        <div class="ti-meta">${t.bpm.toFixed(0)} BPM · ${t.key} · ${fmtTime(t.duration)}</div>
+      </div>
+      <div class="ti-actions">
+        <button onclick="loadToDeck(${t.id},'a')">→A</button>
+        <button onclick="loadToDeck(${t.id},'b')">→B</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+async function loadToDeck(trackId, deck) {
+  await fetch('/api/deck/load', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({track_id: trackId, deck})
+  });
+}
+
+async function deckPlay(d) { await fetch(`/api/deck/${d}/play`, {method:'POST'}); }
+async function deckPause(d) { await fetch(`/api/deck/${d}/pause`, {method:'POST'}); }
+async function deckCue(d) { await fetch(`/api/deck/${d}/cue`, {method:'POST'}); }
+
+function setVol(d) {
+  const v = document.getElementById(`vol-${d}`).value / 100;
+  document.getElementById(`vol-${d}-val`).textContent = v.toFixed(2);
+  fetch(`/api/deck/${d}/volume`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({value: v})
+  });
+}
+
+function setEQ(d) {
+  const low = document.getElementById(`eq-${d}-low`).value / 100;
+  const mid = document.getElementById(`eq-${d}-mid`).value / 100;
+  const high = document.getElementById(`eq-${d}-high`).value / 100;
+  document.getElementById(`eq-${d}-low-val`).textContent = low.toFixed(2);
+  document.getElementById(`eq-${d}-mid-val`).textContent = mid.toFixed(2);
+  document.getElementById(`eq-${d}-high-val`).textContent = high.toFixed(2);
+  fetch(`/api/deck/${d}/eq`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({low, mid, high})
+  });
+}
+
+function killBand(d, band) {
+  const el = document.getElementById(`eq-${d}-${band}`);
+  const valEl = document.getElementById(`eq-${d}-${band}-val`);
+  if (el.value > 0) {
+    el._prev = el.value;
+    el.value = 0;
+    valEl.textContent = '0.00';
+  } else {
+    el.value = el._prev || 100;
+    valEl.textContent = (el.value / 100).toFixed(2);
+  }
+  setEQ(d);
+}
+
+let _dragging = false;
+document.getElementById('crossfader').addEventListener('mousedown', () => _dragging = true);
+document.getElementById('crossfader').addEventListener('mouseup', () => _dragging = false);
+
+function setCrossfader() {
+  const v = document.getElementById('crossfader').value / 100;
+  fetch('/api/crossfader', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({value: v})
+  });
+}
+
+async function startTransition() {
+  await fetch('/api/transition/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({})});
+}
+
+async function loadNext() {
+  const btn = document.getElementById('btn-load-next');
+  btn.textContent = '⟳ Loading…';
+  btn.disabled = true;
+  try {
+    await fetch('/api/queue/load-next', {method:'POST'});
+  } finally {
+    setTimeout(() => { btn.textContent = '⟳ LOAD NEXT'; btn.disabled = false; }, 2000);
+  }
+}
+
+// ── Requests ──────────────────────────────────────────────────────────────────
+async function approveReq(reqId, trackId) {
+  await fetch(`/api/request/${reqId}/approve`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({track_id: trackId})
+  });
+}
+
+async function rejectReq(reqId) {
+  await fetch(`/api/request/${reqId}/reject`, {method:'POST'});
+}
+
+async function searchAndApprove(reqId, query) {
+  const res = await fetch(`/api/library/search?q=${encodeURIComponent(query)}`);
+  const matches = await res.json();
+  if (!matches.length) { alert('No matches found in library'); return; }
+  const t = matches[0];
+  if (confirm(`Queue: ${t.artist} — ${t.title}?`)) {
+    await approveReq(reqId, t.id);
+  }
+}
+
+// ── Scan ──────────────────────────────────────────────────────────────────────
+async function triggerScan(force) {
+  await fetch(`/api/scan?force=${force}`, {method:'POST'});
+  pollScan();
+}
+
+function pollScan() {
+  const statusEl = document.getElementById('scan-status');
+  const iv = setInterval(async () => {
+    const res = await fetch('/api/scan/progress');
+    const p = await res.json();
+    if (p.running) {
+      statusEl.textContent = `Scanning ${p.current}/${p.total}…`;
+    } else {
+      statusEl.textContent = `Done — ${p.total} tracks`;
+      clearInterval(iv);
+      loadLibrary();
+    }
+  }, 800);
+}
+
+// ── Utils ─────────────────────────────────────────────────────────────────────
+function fmtTime(s) {
+  if (!s || isNaN(s)) return '0:00';
+  const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+  return `${m}:${sec.toString().padStart(2,'0')}`;
+}
+function esc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+loadLibrary();
+</script>
+</body>
+</html>
